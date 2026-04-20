@@ -1,0 +1,312 @@
+﻿@*
+    For more information on enabling MVC for empty projects, visit https://go.microsoft.com/fwlink/?LinkID=397860
+*@
+@{
+}
+<div style="display:flex;align-items:center;justify-content:space-around">
+    <div class="controlsContainer">
+        <h5 id="RecieverIdDisplay"></h5>
+        <br />
+        <b>Your Name</b>
+        <input class="chatInput" type="text" placeholder="Username" id="usernameInput">
+        <br />
+        <br />
+        <b>Message To All</b>
+        <input class="chatInput" type="text" placeholder="Enter Message..." id="messageInput">
+        <button class="chatButton" id="sendToAllBtn"> Send to All</button>
+        <br />
+        <br />
+        <b>Direct Message To User</b>
+        <input class="chatInput" type="text" placeholder="User Reciever Id" style="margin-bottom:0px" id="userIdInput">
+        <input class="chatInput" type="text" placeholder="Enter Message..." id="PersonalMessageInput">
+        <button class="chatButton" id="sendToUserBtn">Send to User</button>
+        <br>
+        <select class="chatInput" id="groupDropDown" style = "visibility:hidden;position:absolute" onchange="updateGroupList()">
+            <option value="" selected> No group Selected </option>
+        </select>
+    </div>
+
+    <div class="chatContainer">
+        <h5> Messages </h5>
+        <hr>
+        <ul class="list-group w-100" id="chatList"></ul> 
+    </div>
+
+    <div style="display:flex;flex-direction:column;justify-content:space-between;height:80vh">
+    <div class="groupContainer">
+        <h6>Your Groups :</h6>
+        <div class="w-100" style="overflow:auto">
+        <ul class="list-group w-100" id="groupList"></ul>
+            </div>
+        <div>
+            <input class="chatInput" style="margin:4px"  type="text" placeholder="Group Message..." id="GroupMessageInput">
+            <button class="chatButton" id="sendToGroupBtn" style="margin:5px"> Send To Group </button>
+            <button class="chatButton" id="leaveGroupBtn" style="margin:5px"> Leave </button>
+        </div>
+    </div>
+    <div class="groupContainer" style="height:20vh" >
+            <b>Group Name</b>
+            <input type="text" id="groupInput" style="margin:0px" class="chatInput" placeholder="Enter Group name" />
+         <button class="chatButton" id="joinGroupBtn" >Join</button>
+    </div>
+    </div>
+</div>
+
+
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/7.0.5/signalr.min.js"></script>
+<script>
+    startHubConnection();
+    let groupList = [];
+    let selectedGroupItem = "";
+    updateGroupList();
+
+    function startHubConnection() {
+        const connection = new signalR.HubConnectionBuilder().withUrl("/chathub").build();
+        let myId;
+        //establish connection
+        connection.start().then(() => {
+            connection.invoke("GetRecieverId", connection.connectionId)
+                .then(id => {
+                    myId = id;
+                    document.getElementById("RecieverIdDisplay").innerHTML = "Your Id : " + id;
+                })
+                .catch(error => console.log(error));
+        })
+        .catch(error => console.log(error))
+
+        //display direct message when recieved
+        connection.on("SignalREvent",(message, username, senderId) => {
+            showRecievedMessage(message,`[DM](${senderId}) ${username}`);
+        })
+
+        //display message with group name when recieved
+        connection.on("SignalREventByGroup",(message, username, groupName,senderId) => {
+            showRecievedMessage(message,`[${groupName}] (${senderId}) ${username}`);
+        })
+
+        //display alert when recieved
+        connection.on("SignalREventAlert",(message) => {
+            showAlert(message);
+        })
+
+        //send message to all 
+        document.getElementById("sendToAllBtn").addEventListener("click", () => {
+            let username = document.getElementById("usernameInput").value;
+            let message = document.getElementById("messageInput").value;
+            if(username == null || username == ""){
+                alert("Please enter username");
+                return;
+            }
+            if(message == null || message == ""){
+                alert("Please enter message");
+                return;
+            }
+            document.getElementById("messageInput").value = '';
+            connection.invoke("SendMessageToAllUsers",username,message).then(() =>{
+                showSentMessage(message,"All");
+            })
+            .catch(error => console.log(error))
+        })
+
+        //send message to specified user
+        document.getElementById("sendToUserBtn").addEventListener("click",() => {
+            let username = document.getElementById("usernameInput").value;
+            let message = document.getElementById("PersonalMessageInput").value;
+            let userId = document.getElementById("userIdInput").value;
+            if(username == null || username == ""){
+                alert("Please enter username");
+                return;
+            }
+            if(message == null || message == "") {
+                alert("Please enter message");
+                return;
+            }
+            if(userId == null || userId == "") {
+                alert("Please enter user Id");
+                return;
+            }
+            document.getElementById("PersonalMessageInput").value = '';
+            connection.invoke("SendMessageToUser",username,message,userId).then((isSent) =>{
+                if(!isSent){
+                    showAlert("User not Found with id " + userId);
+                    return;
+                }
+                showSentMessage(message,"User - " + userId);
+            })
+            .catch(error => console.log(error))
+        })
+
+        //join the group
+        document.getElementById("joinGroupBtn").addEventListener("click",() => {
+            let username = document.getElementById("usernameInput").value;
+            let groupName = document.getElementById("groupInput").value;
+            if(username == null || username == ""){
+                alert("Please enter username");
+                return;
+            }
+            if(groupName == null || groupName == "") {
+                alert("Please enter group name");
+                return;
+            }
+            document.getElementById("groupInput").value = '';
+            if(groupList.includes(groupName)) return;
+            connection.invoke("JoinGroup",groupName).then(() =>{
+                groupList.push(groupName);
+                updateGroupList();
+            })
+            .catch(error => console.log(error))
+            connection.invoke("sendAlertToGroup",`${username} joined the ${groupName} group`,groupName)
+            .then(()=>{
+                showAlert("You Joined Group - " + groupName);
+            })
+            .catch(error => console.log(error))
+        })
+
+        //leave the group
+        document.getElementById("leaveGroupBtn").addEventListener("click",() => {
+            let username = document.getElementById("usernameInput").value;
+            if(username == null || username == ""){
+                alert("Please enter username");
+                return;
+            }
+            let groupName = document.getElementById("groupDropDown").value;
+            if(groupName == null || groupName == "") {
+                alert("Please select a group");
+                return;
+            }
+            connection.invoke("LeaveGroup",groupName).then(() =>{
+                let index = groupList.findIndex(name => groupName == name);
+                console.log(index);
+                groupList.splice(index,1);
+                updateGroupList();
+                
+            })
+            .catch(error => console.log(error))
+            connection.invoke("sendAlertToGroup",`${username} left the ${groupName} group`,groupName)
+            .then(()=>{
+                showAlert("Left Group - " + groupName);
+            })
+            .catch(error => console.log(error))
+        })
+
+        //send message to group
+        document.getElementById("sendToGroupBtn").addEventListener("click",() => {
+            let groupName = document.getElementById("groupDropDown").value;
+            let message = document.getElementById("GroupMessageInput").value;
+            let username = document.getElementById("usernameInput").value;
+            if(username == null || username == ""){
+                alert("Please enter username");
+                return;
+            }
+            if(message == null || message == "") {
+                alert("Please enter message");
+                return;
+            }
+            if(groupName == null || groupName == ""){
+                alert("Please select a group");
+                return;
+            }  
+            document.getElementById("GroupMessageInput").value = '';
+            connection.invoke("SendMessageToGroup",username,message,groupName).then(() =>{
+                showSentMessage(message,"group - " + groupName);
+            })
+            .catch(error => console.log(error))
+        })
+
+    }
+
+    //display message that are sent by user
+    function showSentMessage(message,recieverName){
+        const chatList = document.getElementById("chatList");
+            const listItem = document.createElement("li");
+            listItem.className = "list-group-item m-1";
+            listItem.style.width = 'fit-content';
+            listItem.style.maxWidth = '75%';
+            const nameItem = document.createElement("b");
+            nameItem.style.display = 'block';
+            nameItem.style.width = '100%';
+            nameItem.style.textAlign = 'right';
+            nameItem.textContent = `To ${recieverName}`;
+            nameItem.fontSize = '12px';
+            const messageItem = document.createElement("div");
+            messageItem.textContent = message;
+            messageItem.style.textAlign = 'right';
+            listItem.appendChild(nameItem);
+            listItem.appendChild(messageItem);
+            listItem.style.alignSelf = 'flex-end';
+            chatList.appendChild(listItem);
+    }
+
+    //display message that are recieved by user
+    function showRecievedMessage(message, sender){
+        const chatList = document.getElementById("chatList");
+            const listItem = document.createElement("li");
+            listItem.className = "list-group-item m-1";
+            listItem.style.width = 'fit-content';
+            listItem.style.maxWidth = '75%';
+            const nameItem = document.createElement("b");
+            nameItem.textContent = sender;
+            nameItem.style.display = 'block';
+            nameItem.fontSize = '12px';
+            const messageItem = document.createElement("span");
+            messageItem.textContent = message;
+            listItem.appendChild(nameItem);
+            listItem.appendChild(messageItem);
+            chatList.appendChild(listItem);
+    }
+
+    //display alert on chatbox
+    function showAlert(message){
+        const chatList = document.getElementById("chatList");
+            const listItem = document.createElement("li");
+            listItem.className = "list-group-item p-0 px-4 m-1";
+            const messageItem = document.createElement("b");
+            messageItem.style.fontSize = '12px';
+            messageItem.textContent = message;
+            listItem.appendChild(messageItem);
+            listItem.style.alignSelf = 'center';
+            chatList.appendChild(listItem);
+    }
+
+    //update group list display according to groupList variable
+    function updateGroupList(){
+        const elementGroupList = document.getElementById("groupList");
+        const groupDropdown = document.getElementById("groupDropDown");
+        let selectedGroup = groupDropdown.value;
+        groupDropdown.innerHTML = "<option value='' selected> No Group Selected </option>";
+        elementGroupList.innerHTML = "";
+        if(groupList.length == 0){
+            const noGroupItem = document.createElement("div");
+            noGroupItem.textContent = "No Groups";
+            noGroupItem.style.textAlign = "center";
+            elementGroupList.appendChild(noGroupItem);
+        }
+        groupList.forEach(groupName => {
+            const listItem = document.createElement("li");
+            listItem.className = "list-group-item m-1 w-100";
+            listItem.style.overflowX = 'auto';
+            if(groupName == selectedGroup) listItem.style.backgroundColor = "#0096FF";
+            const nameItem = document.createElement("b");
+            nameItem.textContent = groupName;
+            listItem.id = 'item_' + groupName;
+            listItem.style.textAlign = "center";
+            listItem.style.cursor = 'pointer';
+            listItem.addEventListener("click",()=>{
+                document.getElementById('groupDropDown').value = groupName;
+                listItem.style.backgroundColor = "#0096FF";
+                updateGroupList();
+            });
+            listItem.appendChild(nameItem);
+            listItem.style.alignSelf = 'center';
+            elementGroupList.appendChild(listItem);
+            optionItem = document.createElement("option");
+            optionItem.value = groupName;
+            optionItem.textContent = groupName;
+            groupDropdown.appendChild(optionItem);
+            if(groupName == selectedGroup) optionItem.selected = true;
+        });
+    }
+
+</script>
+
